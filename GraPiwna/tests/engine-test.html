@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head><meta charset="utf-8"><title>Testy silnika Gry Piwnej</title>
+<style>body{font-family:system-ui;margin:2rem}.ok{color:#006c10}.fail{color:#dc3c3d;font-weight:bold}</style>
+</head>
+<body>
+<h1>Testy silnika</h1>
+<p>Uruchom przez serwer HTTP z katalogu projektu (np. <code>python -m http.server</code>) i otwórz <code>/tests/engine-test.html</code>.</p>
+<pre id="out"></pre>
+<script type="module">
+import * as E from '../app/js/engine.js';
+
+const out = document.getElementById('out');
+let pass = 0, fail = 0;
+function check(name, cond, extra = '') {
+  if (cond) { pass++; out.innerHTML += `<span class="ok">PASS</span> ${name}\n`; }
+  else { fail++; out.innerHTML += `<span class="fail">FAIL</span> ${name} ${extra}\n`; }
+}
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const sum = a => a.reduce((x, y) => x + y, 0);
+const incomingTotal = (st, role) => sum(Object.values(st.nodes[role].history.at(-1).incoming));
+
+try {
+  // ---- 1. Podział proporcjonalny ----
+  const C = ['a', 'b'];
+  check('allocate: pełna realizacja', eq(E.allocate(20, { a: 9, b: 6 }, C), { a: 9, b: 6 }));
+  check('allocate: 10 z (9,6) -> (6,4)', eq(E.allocate(10, { a: 9, b: 6 }, C), { a: 6, b: 4 }));
+  check('allocate: 5 z (3,3) -> (3,2)', eq(E.allocate(5, { a: 3, b: 3 }, C), { a: 3, b: 2 }));
+  check('allocate: 0 z (3,3) -> (0,0)', eq(E.allocate(0, { a: 3, b: 3 }, C), { a: 0, b: 0 }));
+  check('allocate: 7 z (0,10) -> (0,7)', eq(E.allocate(7, { a: 0, b: 10 }, C), { a: 0, b: 7 }));
+  check('allocate: sklep 3 z 5 -> 3', eq(E.allocate(3, { klienci: 5 }, ['klienci']), { klienci: 3 }));
+  let allocOk = true;
+  for (let i = 0; i < 20000; i++) {
+    const da = Math.floor(Math.random() * 40), db = Math.floor(Math.random() * 40);
+    const s = Math.floor(Math.random() * 90);
+    const r = E.allocate(s, { a: da, b: db }, C);
+    if (r.a < 0 || r.b < 0 || r.a > da || r.b > db || r.a + r.b !== Math.min(s, da + db)) { allocOk = false; break; }
+  }
+  check('allocate: 20000 losowych przypadków – nigdy ponad zapotrzebowanie, nigdy ujemnie', allocOk);
+
+  // ---- 2. Stan ustalony ----
+  let st = E.createGame({ ...E.defaultSettings(), demand: Array(15).fill(4) });
+  check('start: tydzień 0', st.week === 0);
+  check('start: sklep zapas 12, dostawy [4,4], zamówienie [4]',
+    st.nodes.sklep1.inventory === 12 && eq(st.nodes.sklep1.inbound, [4, 4]) && eq(st.nodes.sklep1.infoOut, [4]));
+  check('start: hurtownia zapas 24, [8,8], [8]',
+    st.nodes.hurtownia2.inventory === 24 && eq(st.nodes.hurtownia2.inbound, [8, 8]) && eq(st.nodes.hurtownia2.infoOut, [8]));
+  check('start: browar zapas 48, produkcja [16,16], brak kolejki info',
+    st.nodes.browar.inventory === 48 && eq(st.nodes.browar.inbound, [16, 16]) && st.nodes.browar.infoOut.length === 0);
+  check('start: „zamówione, nieotrzymane” sklep = 12', E.onOrder(st, 'sklep1') === 12);
+
+  st = E.beginRound(st);
+  let steady = true;
+  for (let w = 1; w <= 12; w++) {
+    for (const r of E.ROLES) {
+      const n = st.nodes[r], init = E.INITIAL[E.TIER[r]];
+      if (n.inventory !== init.inventory || sum(Object.values(n.backlog)) !== 0) steady = false;
+    }
+    const orders = {};
+    for (const r of E.ROLES) orders[r] = incomingTotal(st, r);
+    st = E.advance(st, orders);
+  }
+  check('stan ustalony: zapasy stałe, brak zaległości przez 12 rund', steady);
+  const s1 = st.nodes.sklep1.totals;
+  check('punktacja sklepu: 13 rund × (12 zysku, 6 mag.)', s1.revenue === 13 * 12 && s1.holding === 13 * 6 && s1.shortage === 0,
+    JSON.stringify(s1));
+  check('proporcja sklepu = 2', E.ratio(s1) === 2);
+  check('proporcja browaru = 2', E.ratio(st.nodes.browar.totals) === 2);
+
+  // ---- 3. Opóźnienia ----
+  st = E.beginRound(E.createGame(E.defaultSettings()));       // tydzień 1
+  st = E.closeRound(st, { browar: 100, sklep1: 50, hurtownia1: 30 });
+  st = E.beginRound(st);                                        // tydzień 2
+  check('L_info=1: zamówienie Sklepu 1 z tyg. 1 dociera do Hurtowni 1 w tyg. 2',
+    st.nodes.hurtownia1.history.at(-1).incoming.sklep1 === 50);
+  check('L_info=1: zamówienie Hurtowni 1 z tyg. 1 dociera do Browaru w tyg. 2',
+    st.nodes.browar.history.at(-1).incoming.hurtownia1 === 30);
+  check('Browar: produkcja z tyg. 1 NIE dociera w tyg. 2 (L_prod=2)',
+    st.nodes.browar.history.at(-1).received === 16);
+  const shipW2 = st.nodes.hurtownia1.history.at(-1).shipped.sklep1;
+  st = E.advance(st, {});                                       // tydzień 3
+  check('Browar: produkcja z tyg. 1 (100) dociera w tyg. 3 – bez opóźnienia informacyjnego',
+    st.nodes.browar.history.at(-1).received === 100);
+  st = E.advance(st, {});                                       // tydzień 4
+  check('L_transport=2: wysyłka Hurtowni 1 z tyg. 2 dociera do Sklepu 1 w tyg. 4',
+    st.nodes.sklep1.history.at(-1).received === shipW2, `wysłano ${shipW2}, dotarło ${st.nodes.sklep1.history.at(-1).received}`);
+  check('brak zamówienia -> powtórzenie ostatniego (auto)',
+    st.nodes.sklep2.history[1].order === 4 && st.nodes.sklep2.history[1].auto === true);
+
+  // inne opóźnienia
+  let s2 = E.createGame({ ...E.defaultSettings(), Linfo: 2, Ltransport: 3, Lprod: 1 });
+  check('L_info=2, L_transport=3, L_prod=1: długości kolejek',
+    s2.nodes.sklep3.infoOut.length === 2 && s2.nodes.sklep3.inbound.length === 3 && s2.nodes.browar.inbound.length === 1);
+  s2 = E.beginRound(s2); s2 = E.closeRound(s2, { browar: 77 }); s2 = E.beginRound(s2);
+  check('L_prod=1: produkcja z tyg. 1 dociera w tyg. 2', s2.nodes.browar.history.at(-1).received === 77);
+
+  // ---- 4. Braki: osobne zaległości dla każdego odbiorcy ----
+  let s3 = E.createGame({ ...E.defaultSettings(), demand: [4, 40, 40, 40, 4, 4, 4, 4, 4, 4] });
+  s3 = E.beginRound(s3);
+  const sOrd = { sklep1: 40, sklep2: 10, sklep3: 4, sklep4: 4, hurtownia1: 8, hurtownia2: 8, browar: 16 };
+  s3 = E.advance(s3, sOrd);   // tydz. 2: hurtownia1 dostaje 40+10, zapas 24+8 = 32
+  const h1 = s3.nodes.hurtownia1.history.at(-1);
+  check('Hurtownia 1 przy braku: 32 z (40,10) -> (26,6)', h1.shipped.sklep1 === 26 && h1.shipped.sklep2 === 6, JSON.stringify(h1.shipped));
+  check('Hurtownia 1: zaległości osobno (14, 4)', h1.backlogBy.sklep1 === 14 && h1.backlogBy.sklep2 === 4);
+  check('Sklep 1: „zamówione, nieotrzymane” zawiera zaległość hurtowni wobec niego',
+    E.onOrder(s3, 'sklep1') === sum(s3.nodes.sklep1.infoOut) + sum(s3.nodes.sklep1.inbound) + 14);
+  const sk = s3.nodes.sklep1.history.at(-1);
+  check('Sklep 1: popyt 40 przy zapasie 12+4 -> wysłano 16, zaległość 24', sk.shipped.klienci === 16 && sk.backlog === 24,
+    JSON.stringify(sk));
+  check('Sklep 1: koszt braku = 24 × 1,0', sk.shortage === 24 && sk.holding === 0);
+
+  // ---- 5. Zachowanie towaru przy losowych zamówieniach ----
+  let s4 = E.beginRound(E.createGame(E.defaultSettings()));
+  const stock = st0 => E.ROLES.reduce((a, r) => a + st0.nodes[r].inventory + sum(st0.nodes[r].inbound), 0);
+  let total = stock(s4), produced = 0, sold = 0, invariant = true, nonneg = true;
+  for (const r of E.ROLES.filter(r => r.startsWith('sklep'))) sold += s4.nodes[r].history.at(-1).shipped.klienci;
+  total += sold;                               // stan przed sprzedażą w tyg. 1
+  for (let w = 2; w <= 30; w++) {
+    const orders = {};
+    for (const r of E.ROLES) orders[r] = Math.floor(Math.random() * 30);
+    produced += orders.browar;
+    s4 = E.advance(s4, orders);
+    for (const r of E.ROLES.filter(r => r.startsWith('sklep'))) sold += s4.nodes[r].history.at(-1).shipped.klienci;
+    if (stock(s4) !== total + produced - sold) invariant = false;
+    for (const r of E.ROLES) {
+      const n = s4.nodes[r];
+      if (n.inventory < 0 || Object.values(n.backlog).some(b => b < 0)) nonneg = false;
+      const h = n.history.at(-1);
+      // jeżeli jest zaległość, to zapas musi być 0
+      if (h.backlog > 0 && h.inventory !== 0) nonneg = false;
+    }
+  }
+  check('bilans beczek: zapasy + w drodze = start + produkcja − sprzedaż (30 rund losowo)', invariant);
+  check('nigdy ujemny zapas/zaległość; zaległość tylko przy pustym magazynie', nonneg);
+
+  // ---- 5b. Scenariusz kontrolny z checklisty (docs/02, sekcja D) ----
+  let k = E.beginRound(E.createGame(E.defaultSettings()));
+  check('checklista tydz. 1: „zamówione” Sklep 8 / Hurtownia 16 / Browar 16',
+    E.onOrder(k, 'sklep3') === 8 && E.onOrder(k, 'hurtownia1') === 16 && E.onOrder(k, 'browar') === 16);
+  k = E.advance(k, { sklep1: 40, sklep2: 10, hurtownia1: 60, hurtownia2: 20, browar: 100 });
+  const kh = k.nodes.hurtownia1.history.at(-1), kb = k.nodes.browar.history.at(-1);
+  check('checklista tydz. 2: Hurtownia 1 – odebrano 8, zamówienia 50, wysłano 26+6, zapas 0, zaległości 14+4',
+    kh.received === 8 && kh.incoming.sklep1 === 40 && kh.incoming.sklep2 === 10 && kh.shipped.sklep1 === 26 &&
+    kh.shipped.sklep2 === 6 && kh.inventory === 0 && kh.backlogBy.sklep1 === 14 && kh.backlogBy.sklep2 === 4);
+  check('checklista tydz. 2: Browar – odebrano 16, zamówienia 60+20, wysłano 48+16, zaległości 12+4',
+    kb.received === 16 && kb.incoming.hurtownia1 === 60 && kb.shipped.hurtownia1 === 48 && kb.shipped.hurtownia2 === 16 &&
+    kb.inventory === 0 && kb.backlogBy.hurtownia1 === 12 && kb.backlogBy.hurtownia2 === 4);
+  const kv = E.buildView(k, 'browar');
+  check('checklista tydz. 2: Browar – produkcja w toku [100], „zamówione” 100',
+    eq(kv.inTransit, [{ q: 100, in: 1 }]) && kv.onOrder === 100);
+  check('checklista tydz. 2: Sklep 1 – „zamówione” 44', E.onOrder(k, 'sklep1') === 44);
+  k = E.advance(k, {});
+  check('checklista tydz. 3: Browar odbiera 100', k.nodes.browar.history.at(-1).received === 100);
+
+  // ---- 5c. Limit zamówienia ----
+  let lim = E.beginRound(E.createGame(E.defaultSettings()));
+  lim = E.closeRound(lim, { sklep1: 100, sklep2: 101 });
+  check('limit: 100 przyjęte, 101 odrzucone (auto = poprzednie zamówienie)',
+    E.MAX_ORDER === 100 && lim.nodes.sklep1.lastOrder === 100 && lim.nodes.sklep2.lastOrder === 4 &&
+    lim.nodes.sklep2.history.at(-1).auto === true);
+
+  // ---- 6. Popyt po końcu tablicy ----
+  check('popyt po końcu tablicy = ostatnia wartość', E.demandFor({ demand: [4, 9] }, 7) === 9);
+
+  // ---- 7. Wynik i ranking ----
+  check('proporcja: koszt 0 i zysk > 0 -> ∞', E.ratio({ revenue: 5, holding: 0, shortage: 0 }) === Infinity);
+  check('proporcja: koszt 0 i zysk 0 -> 0', E.ratio({ revenue: 0, holding: 0, shortage: 0 }) === 0);
+  const res = E.computeResults(s4);
+  const ratios = res.leaderboard.map(E.ratio);
+  check('ranking malejąco wg proporcji', ratios.every((r, i) => i === 0 || ratios[i - 1] >= r));
+  check('serie: 30 tygodni, 7 zespołów', res.weeks.length === 30 && Object.keys(res.orders).length === 7);
+  check('ostatnia (otwarta) runda nie ma zamówienia', res.orders.sklep1.at(-1) === null);
+
+  // ---- 8. Widok gracza ----
+  const v = E.buildView(s4, 'hurtownia2');
+  check('widok: dostawy w drodze z liczbą rund', v.inTransit.length === 2 && v.inTransit[1].in === 2);
+  const off = E.buildView({ ...s4, settings: { ...s4.settings, showOnOrder: false } }, 'sklep1');
+  check('widok: wyłączone pole „zamówione, nieotrzymane” -> null', off.onOrder === null && off.showOnOrder === false);
+  check('widok: brak tablicy popytu i liczby rund', !('settings' in v) && !JSON.stringify(v).includes('demand'));
+
+  // ---- 9. Zapis/odczyt JSON (jak w Firebase) ----
+  const back = E.normalizeState(JSON.parse(JSON.stringify(s4)));
+  check('JSON round-trip zachowuje stan', eq(E.advance(back, {}), E.advance(s4, {})));
+
+  // ---- 10. Ustawienia ----
+  check('parseDemand', eq(E.parseDemand('4, 4;6 8\n12'), [4, 4, 6, 8, 12]) && E.parseDemand('4, x') === null);
+  const san = E.sanitizeSettings({ Linfo: 0, Ltransport: 99, Lprod: '3', demand: [1.4, -3] });
+  check('sanitizeSettings: zakresy', san.Linfo === 1 && san.Ltransport === 6 && san.Lprod === 3 && eq(san.demand, [1, 0]));
+} catch (e) {
+  fail++; out.innerHTML += `<span class="fail">BŁĄD</span> ${e.stack}\n`;
+}
+out.innerHTML += `\nWYNIK: ${pass} PASS, ${fail} FAIL\n`;
+document.title = `TESTS ${fail ? 'FAILED' : 'OK'} ${pass}/${pass + fail}`;
+document.body.setAttribute('data-done', '1');
+</script>
+</body>
+</html>

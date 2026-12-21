@@ -1,0 +1,68 @@
+{
+  "rules": {
+    "secrets": {
+      "$room": {
+        "$pin": {
+          ".read": false,
+          ".write": "auth != null && !data.parent().exists()",
+          ".validate": "newData.val() === true"
+        }
+      }
+    },
+    "games": {
+      "$room": {
+        "hosts": {
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid",
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.isString() && root.child('secrets').child($room).child(newData.val()).exists()"
+          }
+        },
+        "meta": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('games').child($room).child('hosts').child(auth.uid).exists()"
+        },
+        "timer": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('games').child($room).child('hosts').child(auth.uid).exists()"
+        },
+        "players": {
+          ".read": "auth != null",
+          "$role": {
+            ".write": "auth != null && (root.child('games').child($room).child('hosts').child(auth.uid).exists() || !data.exists() || !data.child('uid').exists() || data.child('uid').val() === auth.uid)",
+            ".validate": "$role.matches(/^(browar|hurtownia[12]|sklep[1-4])$/) && (newData.child('uid').val() === auth.uid || root.child('games').child($room).child('hosts').child(auth.uid).exists())"
+          }
+        },
+        "orders": {
+          ".read": "auth != null && root.child('games').child($room).child('hosts').child(auth.uid).exists()",
+          ".write": "auth != null && root.child('games').child($room).child('hosts').child(auth.uid).exists()",
+          "$week": {
+            "$role": {
+              ".read": "auth != null && root.child('games').child($room).child('players').child($role).child('uid').val() === auth.uid",
+              ".write": "auth != null && root.child('games').child($room).child('players').child($role).child('uid').val() === auth.uid && root.child('games').child($room).child('meta/status').val() === 'running' && root.child('games').child($room).child('meta/weekKey').val() === $week && !root.child('games').child($room).child('meta/lock').exists()",
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+            }
+          }
+        },
+        "views": {
+          "$role": {
+            ".read": "auth != null && (root.child('games').child($room).child('players').child($role).child('uid').val() === auth.uid || root.child('games').child($room).child('hosts').child(auth.uid).exists())",
+            ".write": "auth != null && root.child('games').child($room).child('hosts').child(auth.uid).exists()"
+          }
+        },
+        "engine": {
+          ".read": "auth != null && root.child('games').child($room).child('hosts').child(auth.uid).exists()",
+          ".write": "auth != null && root.child('games').child($room).child('hosts').child(auth.uid).exists()"
+        },
+        "snapshots": {
+          ".read": "auth != null && root.child('games').child($room).child('hosts').child(auth.uid).exists()",
+          ".write": "auth != null && root.child('games').child($room).child('hosts').child(auth.uid).exists()"
+        },
+        "results": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('games').child($room).child('hosts').child(auth.uid).exists()"
+        }
+      }
+    }
+  }
+}

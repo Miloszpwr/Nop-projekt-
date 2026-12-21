@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8"><title>Podgląd wykresów (symulacja)</title>
+<link rel="stylesheet" href="../app/css/style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body class="host">
+<main>
+  <div class="card">
+    <h3>Podgląd wykresów – SYMULOWANA gra (zespoły „panikują” przy brakach)</h3>
+    <div class="scroll"><table id="r-table" class="hist"></table></div>
+    <div class="chart"><canvas id="r-orders"></canvas></div>
+    <div class="chart"><canvas id="r-net"></canvas></div>
+  </div>
+</main>
+<script type="module">
+import * as E from '../app/js/engine.js';
+import { renderLeaderboard, createCharts } from '../app/js/results.js';
+// prosta "panikująca" strategia: zamów popyt + połowę braku do celu (bez patrzenia na to, co w drodze)
+let st = E.beginRound(E.createGame(E.defaultSettings()));
+for (let w = 1; w < 20; w++) {
+  const orders = {};
+  for (const r of E.ROLES) {
+    const h = st.nodes[r].history.at(-1);
+    const inc = Object.values(h.incoming).reduce((a, b) => a + b, 0);
+    const target = E.INITIAL[E.TIER[r]].inventory;
+    orders[r] = Math.max(0, Math.round(inc + 0.6 * (target - (h.inventory - h.backlog))));
+  }
+  st = E.advance(st, orders);
+}
+const res = E.computeResults(st);
+renderLeaderboard(document.getElementById('r-table'), res.leaderboard);
+const mode = new URLSearchParams(location.search).get('mode') || 'tier';
+createCharts(document.getElementById('r-orders'), document.getElementById('r-net')).update(res, mode);
+</script>
+</body>
+</html>

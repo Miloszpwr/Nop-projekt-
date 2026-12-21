@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head><meta charset="utf-8"><title>Smoke test – tryb demo</title>
+<style>body{font-family:system-ui;margin:1rem}iframe{border:1px solid #ccc;margin:2px}.ok{color:#006c10}.fail{color:#dc3c3d;font-weight:bold}</style>
+</head>
+<body>
+<h1>Smoke test (tryb demo: prowadzący + 7 zespołów)</h1>
+<p>UWAGA: czyści dane trybu demo w tej przeglądarce. Uruchom przez serwer HTTP z katalogu projektu.</p>
+<pre id="out"></pre>
+<div id="frames"></div>
+<script type="module">
+const out = document.getElementById('out');
+const ROLES = ['browar', 'hurtownia1', 'hurtownia2', 'sklep1', 'sklep2', 'sklep3', 'sklep4'];
+let pass = 0, fail = 0;
+const errors = [];
+const report = done => fetch('/__report', { method: 'POST', body: out.textContent + (done ? '\nDONE' : '\n...') }).catch(() => { });
+const log = (ok, msg) => { ok ? pass++ : fail++; out.innerHTML += `<span class="${ok ? 'ok' : 'fail'}">${ok ? 'PASS' : 'FAIL'}</span> ${msg}\n`; report(false); };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function until(fn, label, timeout = 10000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    try { const v = fn(); if (v) return v; } catch { }
+    await wait(100);
+  }
+  throw new Error('timeout: ' + label);
+}
+function patch(f) {
+  const w = f.contentWindow;
+  w.confirm = () => true;
+  w.alert = () => { };
+  w.addEventListener('error', e => errors.push(`${f.dataset.name}: ${e.message}`));
+  w.addEventListener('unhandledrejection', e => errors.push(`${f.dataset.name}: ${e.reason && (e.reason.stack || e.reason)}`));
+}
+function frame(src, name) {
+  const f = document.createElement('iframe');
+  f.dataset.name = name;
+  f.width = 380; f.height = 500;
+  document.getElementById('frames').append(f);
+  return new Promise(res => { f.onload = () => { patch(f); res(f); }; f.src = src; });
+}
+const $ = (f, sel) => f.contentDocument.querySelector(sel);
+const txt = (f, sel) => ($(f, sel) || {}).textContent || '';
+const visible = (f, sel) => { const e = $(f, sel); return e && !e.hidden && !e.closest('[hidden]'); };
+
+async function step(name, fn) {
+  try { const r = await fn(); log(r !== false, name); }
+  catch (e) { log(false, `${name} – ${e.message}`); }
+}
+
+localStorage.clear();
+sessionStorage.clear();
+localStorage.setItem('grapiwna.demo', '1');
+
+let host, room;
+const P = {};
+
+await step('panel prowadzącego: ekran logowania', async () => {
+  host = await frame('/app/host.html?demo=1&uid=host', 'host');
+  await until(() => visible(host, '#s-login'), 'login');
+});
+await step('utworzenie gry z PIN-em', async () => {
+  $(host, '#create-pin').value = '1234';
+  $(host, '#create-form').requestSubmit();
+  room = await until(() => txt(host, '#p-room'), 'room code');
+  return /^[A-Z0-9]{5}$/.test(room);
+});
+await step('ustawienia: zapis nowej tablicy popytu i opóźnień', async () => {
+  $(host, '#s-demand').value = '4, 4, 4, 6, 6, 4, 8, 12, 8, 8, 8, 8, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4';
+  $(host, '#s-onorder').checked = true;
+  $(host, '#settings-form').requestSubmit();
+  await wait(400);
+  return txt(host, '#s-demand-info').startsWith('25 tygodni');
+});
+
+for (let i = 0; i < ROLES.length; i++) {
+  const role = ROLES[i];
+  await step(`zespół ${role}: dołączenie`, async () => {
+    const f = await frame(`/app/index.html?demo=1&uid=p${i}&room=${room}`, role);
+    P[role] = f;
+    await until(() => f.contentDocument.querySelectorAll('.role-btn').length === 7, 'role grid');
+    await wait(150);
+    f.contentDocument.querySelectorAll('.role-btn')[i].click();
+    await until(() => visible(f, '#s-game'), 'game screen');
+    return txt(f, '#g-role').length > 0;
+  });
+}
+
+await step('zajęta rola jest zablokowana dla innego urządzenia', async () => {
+  const f = await frame(`/app/index.html?demo=1&uid=intruz&room=${room}`, 'intruz');
+  await until(() => f.contentDocument.querySelectorAll('.role-btn').length === 7, 'grid');
+  await wait(300);
+  const btns = [...f.contentDocument.querySelectorAll('.role-btn')];
+  const ok = btns.every(b => b.disabled);
+  f.remove();
+  return ok;
+});
+
+await step('lobby: zespoły widzą „Czekamy na start”', async () => visible(P.sklep1, '#g-lobby'));
+await step('panel widzi 7 zespołów online', async () =>
+  until(() => (host.contentDocument.querySelectorAll('#p-teams .ok').length >= 7), 'online'));
+
+await step('start gry -> tydzień 1', async () => {
+  $(host, '#b-start-game').click();
+  for (const r of ROLES) await until(() => txt(P[r], '#g-week') === 'Tydzień 1', `week1 ${r}`);
+});
+await step('zegar rundy odlicza u gracza i w panelu', async () => {
+  await until(() => /^[0-3]:\d\d$/.test(txt(P.sklep1, '#g-timer')) && /^[0-3]:\d\d$/.test(txt(host, '#p-timer')), 'timer');
+});
+await step('stany początkowe: Sklep 12, Hurtownia 24, Browar 48', async () =>
+  txt(P.sklep3, '#v-inv') === '12' && txt(P.hurtownia2, '#v-inv') === '24' && txt(P.browar, '#v-inv') === '48');
+await step('pole „Zamówione, a jeszcze nieotrzymane” widoczne (włączone)', async () =>
+  visible(P.sklep1, '#onorder-box') && txt(P.sklep1, '#v-onorder') === '8');
+await step('browar: „Produkcja w toku”, etykieta produkcji', async () =>
+  txt(P.browar, '#transit-title') === 'Produkcja w toku' && txt(P.browar, '#order-label').includes('warzymy') &&
+  txt(P.browar, '#order-label').includes('za 2 rundy'));
+await step('gracz nie widzi liczby rund', async () => !P.sklep1.contentDocument.body.innerText.match(/\/\s*2[05]/));
+
+// tydzień 1: wszyscy zatwierdzają -> automatyczne zamknięcie
+const orders1 = { browar: 30, hurtownia1: 12, hurtownia2: 8, sklep1: 10, sklep2: 4, sklep3: 4, sklep4: 4 };
+await step('tydzień 1: 7 zespołów zatwierdza', async () => {
+  for (const r of ROLES) {
+    $(P[r], '#order-input').value = orders1[r];
+    $(P[r], '#order-form').requestSubmit();
+  }
+  await until(() => txt(host, '#p-submitted') === 'zatwierdziło 7/7', '7/7');
+});
+await step('automatyczne zamknięcie rundy, gdy wszyscy zatwierdzili -> tydzień 2', async () => {
+  for (const r of ROLES) await until(() => txt(P[r], '#g-week') === 'Tydzień 2', `week2 ${r}`, 8000);
+});
+await step('tydz. 2: Hurtownia 1 dostaje zamówienia 10 + 4 (L_info = 1)', async () =>
+  txt(P.hurtownia1, '#v-inc') === '14' && txt(P.hurtownia1, '#v-inc-by').includes('Sklep 1: 10'));
+await step('historia gracza: 2 wiersze, zamówienie z tyg. 1 zapisane', async () => {
+  const rows = P.sklep1.contentDocument.querySelectorAll('#v-hist tbody tr');
+  return rows.length === 2 && rows[1].children[6].textContent === '10';
+});
+
+// ?keep=1 – zatrzymaj w tygodniu 2 (stan zostaje w przeglądarce, np. do zrzutów ekranu)
+if (new URLSearchParams(location.search).get('keep') === '1') {
+  out.innerHTML += `ROOM ${room}\n`;
+  report(true);
+  await new Promise(() => { });
+}
+
+// tydzień 2: tylko część zatwierdza, prowadzący zamyka ręcznie
+await step('tydz. 2: prowadzący wpisuje zamówienie za Sklep 2 (awaria telefonu)', async () => {
+  const row = [...host.contentDocument.querySelectorAll('#p-teams tbody tr')].find(tr => tr.textContent.includes('Sklep 2'));
+  row.querySelector('input').value = '7';
+  row.querySelector('button').click();
+  await until(() => P.sklep2.contentDocument.querySelector('#order-status').textContent.includes('7'), 'sklep2 sees 7');
+});
+await step('tydz. 2: ręczne „Zatwierdź rundę teraz” -> tydzień 3, brakujące = auto (*)', async () => {
+  $(host, '#b-close').click();
+  await until(() => txt(P.sklep1, '#g-week') === 'Tydzień 3', 'week3');
+  const rows = P.sklep1.contentDocument.querySelectorAll('#v-hist tbody tr');
+  return rows[1].children[6].textContent === '10*';
+});
+await step('cofnięcie ostatniej rundy -> tydzień 2', async () => {
+  $(host, '#b-undo').click();
+  await until(() => txt(P.sklep1, '#g-week') === 'Tydzień 2', 'back to week2');
+  return P.sklep1.contentDocument.querySelectorAll('#v-hist tbody tr').length === 2;
+});
+await step('po cofnięciu zamówienie Sklepu 2 z tyg. 2 nadal zapisane', async () =>
+  until(() => P.sklep2.contentDocument.querySelector('#order-status').textContent.includes('7'), 'order kept'));
+
+await step('zamknięcie po upływie czasu (zegar 30 s)', async () => {
+  const d = $(host, '#i-duration');
+  d.value = '30';
+  d.dispatchEvent(new Event('change'));
+  await wait(300);
+  $(host, '#b-reset').click();
+  await wait(300);
+  $(host, '#b-timer').click();
+  await until(() => txt(P.sklep1, '#g-week') === 'Tydzień 3', 'timeout close', 45000);
+});
+
+await step('odświeżenie strony gracza -> powrót do roli', async () => {
+  P.hurtownia2.contentWindow.location.reload();
+  await new Promise(r => P.hurtownia2.onload = r);
+  patch(P.hurtownia2);
+  await until(() => visible(P.hurtownia2, '#s-game') && txt(P.hurtownia2, '#g-week') === 'Tydzień 3', 'reconnect');
+  return txt(P.hurtownia2, '#g-role') === 'Hurtownia 2';
+});
+
+await step('zakończ grę -> zespoły widzą ranking', async () => {
+  $(host, '#b-finish').click();
+  for (const r of ROLES) await until(() => visible(P[r], '#g-finished') && txt(P[r], '#fin-me').includes('miejsce'), `finished ${r}`);
+  return P.sklep1.contentDocument.querySelectorAll('#fin-table tbody tr').length === 7;
+});
+await step('panel: ranking, wykresy, tabela danych', async () => {
+  await until(() => host.contentDocument.querySelectorAll('#r-table tbody tr').length === 7, 'leaderboard');
+  if (!host.contentWindow.Chart) throw new Error('brak Chart.js (internet?)');
+  await until(() => host.contentDocument.querySelectorAll('#r-data tbody tr').length === 3, 'data table');
+  const sel = $(host, '#r-mode'); sel.value = 'teams'; sel.dispatchEvent(new Event('change'));
+  await wait(300);
+  return true;
+});
+if (new URLSearchParams(location.search).get('keep') === 'end') {
+  out.innerHTML += `ROOM ${room}\n`;
+  report(true);
+  await new Promise(() => { });
+}
+await step('eksport CSV/PNG bez błędów', async () => {
+  for (const id of ['#x-rank', '#x-hist', '#x-png1', '#x-png2']) $(host, id).click();
+  await wait(500);
+  return true;
+});
+await step('zwolnienie roli przez prowadzącego wylogowuje zespół', async () => {
+  const row = [...host.contentDocument.querySelectorAll('#p-teams tbody tr')].find(tr => tr.textContent.includes('Sklep 4'));
+  [...row.querySelectorAll('button')].find(b => b.textContent.includes('Zwolnij')).click();
+  await new Promise(r => P.sklep4.onload = r);
+  patch(P.sklep4);
+  await until(() => visible(P.sklep4, '#s-join'), 'join screen');
+});
+
+await step('brak błędów JS w ramkach', async () => {
+  if (errors.length) throw new Error(errors.join(' | '));
+});
+
+out.innerHTML += `\nWYNIK: ${pass} PASS, ${fail} FAIL\n`;
+document.title = `SMOKE ${fail ? 'FAILED' : 'OK'} ${pass}/${pass + fail}`;
+report(true);
+</script>
+</body>
+</html>

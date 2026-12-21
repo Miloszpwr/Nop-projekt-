@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gra Piwna – zespół</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">🍺 Gra Piwna</div>
+    <div id="who" class="who"></div>
+    <div id="conn" class="conn">● łączenie…</div>
+  </header>
+
+  <main>
+    <!-- Ładowanie / błąd konfiguracji -->
+    <section id="s-loading" class="center">
+      <p id="loading-msg" class="muted">Łączenie z serwerem gry…</p>
+    </section>
+
+    <!-- Dołączanie -->
+    <section id="s-join" hidden>
+      <div class="card narrow">
+        <h1>Dołącz do gry</h1>
+        <form id="room-form" class="row">
+          <label class="grow">Kod pokoju
+            <input id="room-input" autocomplete="off" autocapitalize="characters" maxlength="8" placeholder="np. K7PQ2" required>
+          </label>
+          <button type="submit">Dalej</button>
+        </form>
+        <div id="role-box" hidden>
+          <p>Wybierz rolę swojego zespołu:</p>
+          <div id="role-grid" class="role-grid"></div>
+          <p class="muted small">Zajętej roli nie można przejąć. Po odświeżeniu strony na tym samym urządzeniu wracasz do swojej roli automatycznie.</p>
+        </div>
+        <p id="join-err" class="err"></p>
+      </div>
+      <p class="center muted small">Prowadzący? <a href="host.html">Panel prowadzącego</a></p>
+    </section>
+
+    <!-- Gra -->
+    <section id="s-game" hidden>
+      <div class="gamehead card">
+        <div>
+          <div id="g-role" class="role-name"></div>
+          <div id="g-week" class="week"></div>
+        </div>
+        <div class="timer-box">
+          <div id="g-timer" class="timer">–:––</div>
+          <div id="g-timer-note" class="muted small"></div>
+        </div>
+      </div>
+
+      <div id="g-lobby" class="card center" hidden>
+        <h2>Czekamy na start gry</h2>
+        <p class="muted">Prowadzący zaraz rozpocznie rozgrywkę. Nie rozmawiajcie z innymi zespołami!</p>
+      </div>
+
+      <div id="g-main" hidden>
+        <div class="stats">
+          <div class="stat big"><div class="lbl">Zapas na magazynie</div><div id="v-inv" class="val"></div><div class="unit">beczek</div></div>
+          <div class="stat big warn-if"><div class="lbl">Zaległości (backlog)</div><div id="v-back" class="val"></div><div id="v-back-by" class="unit"></div></div>
+          <div class="stat"><div class="lbl">Nowe zamówienia w tym tygodniu</div><div id="v-inc" class="val"></div><div id="v-inc-by" class="unit"></div></div>
+          <div class="stat"><div class="lbl">Odebrana dostawa</div><div id="v-rec" class="val"></div><div id="v-rec-unit" class="unit">beczek</div></div>
+          <div class="stat"><div class="lbl">Wysłano odbiorcom</div><div id="v-ship" class="val"></div><div id="v-ship-by" class="unit"></div></div>
+          <div class="stat" id="onorder-box" hidden><div class="lbl">Zamówione, a jeszcze nieotrzymane</div><div id="v-onorder" class="val"></div><div class="unit">beczek</div></div>
+        </div>
+
+        <div class="cols">
+          <div class="card">
+            <h3 id="transit-title">Dostawy w drodze</h3>
+            <ul id="v-transit" class="transit"></ul>
+          </div>
+          <div class="card">
+            <h3>Bilans</h3>
+            <table class="kv">
+              <tr><td>Zyski (3 pkt × beczka)</td><td id="v-rev" class="num"></td></tr>
+              <tr><td>Koszty magazynowania</td><td id="v-hold" class="num"></td></tr>
+              <tr><td>Koszty braków</td><td id="v-short" class="num"></td></tr>
+              <tr class="strong"><td>Proporcja zysk / koszt</td><td id="v-ratio" class="num"></td></tr>
+            </table>
+          </div>
+        </div>
+
+        <form id="order-form" class="card order">
+          <label for="order-input" id="order-label">Ile beczek zamawiasz?</label>
+          <div class="row">
+            <input id="order-input" type="number" inputmode="numeric" min="0" max="100" step="1" required>
+            <button type="submit" id="order-btn">Zatwierdź</button>
+          </div>
+          <p id="order-status" class="muted"></p>
+        </form>
+
+        <div class="card">
+          <h3>Historia tygodni</h3>
+          <div class="scroll">
+            <table class="hist" id="v-hist"></table>
+          </div>
+        </div>
+      </div>
+
+      <div id="g-finished" class="card" hidden>
+        <h2>Koniec gry!</h2>
+        <p id="fin-me" class="lead"></p>
+        <div class="scroll"><table id="fin-table" class="hist"></table></div>
+      </div>
+
+      <p class="center small"><button id="leave-btn" class="link">Wyloguj z tej roli</button></p>
+    </section>
+  </main>
+
+  <script type="module" src="js/player.js"></script>
+</body>
+</html>

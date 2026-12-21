@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gra Piwna – panel prowadzącego</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body class="host">
+  <header class="topbar">
+    <div class="brand">🍺 Gra Piwna · <span class="muted">prowadzący</span></div>
+    <div id="who" class="who"></div>
+    <div id="conn" class="conn">● łączenie…</div>
+  </header>
+
+  <main>
+    <section id="s-loading" class="center">
+      <p id="loading-msg" class="muted">Łączenie z serwerem gry…</p>
+    </section>
+
+    <!-- Logowanie prowadzącego -->
+    <section id="s-login" hidden>
+      <div class="cols">
+        <form id="create-form" class="card">
+          <h2>Nowa gra</h2>
+          <p class="muted small">Tworzy nowy pokój z losowym kodem. PIN zabezpiecza panel – podaj go pozostałym prowadzącym, a nie graczom.</p>
+          <label>PIN prowadzącego (4–8 cyfr)
+            <input id="create-pin" type="password" inputmode="numeric" pattern="\d{4,8}" required autocomplete="new-password">
+          </label>
+          <button type="submit">Utwórz grę</button>
+        </form>
+        <form id="join-form" class="card">
+          <h2>Wróć do gry</h2>
+          <p class="muted small">Np. z innego laptopa albo po zamknięciu przeglądarki.</p>
+          <label>Kod pokoju <input id="join-room" autocomplete="off" autocapitalize="characters" required></label>
+          <label>PIN <input id="join-pin" type="password" inputmode="numeric" required autocomplete="current-password"></label>
+          <button type="submit">Wejdź do panelu</button>
+        </form>
+      </div>
+      <p id="login-err" class="err center"></p>
+      <p class="center muted small"><a href="index.html">Widok zespołu (gracza)</a></p>
+    </section>
+
+    <!-- Panel -->
+    <section id="s-panel" hidden>
+      <div class="card hosthead">
+        <div>
+          <div class="muted small">Kod pokoju</div>
+          <div id="p-room" class="roomcode"></div>
+          <div class="small">Link dla graczy: <a id="p-link" target="_blank"></a></div>
+        </div>
+        <div>
+          <div class="muted small">Status</div>
+          <div id="p-status" class="badge"></div>
+          <div id="p-week" class="week"></div>
+          <div id="p-demand" class="muted small"></div>
+        </div>
+        <div class="timer-box">
+          <div id="p-timer" class="timer">–:––</div>
+          <div id="p-timer-note" class="muted small"></div>
+          <div id="p-submitted2" class="proj-only"></div>
+        </div>
+        <button id="b-projector" class="small" title="Pokazuje tylko kod pokoju, tydzień, zegar i liczbę zatwierdzeń – bez danych zespołów">📽 Tryb projektora</button>
+      </div>
+
+      <!-- Sterowanie -->
+      <div class="card">
+        <h3>Sterowanie</h3>
+        <div class="btnrow">
+          <button id="b-start-game" class="primary">▶ Rozpocznij grę</button>
+          <button id="b-timer">⏯ Start / Pauza zegara</button>
+          <button id="b-reset">↺ Reset zegara</button>
+          <button id="b-close" class="primary">✔ Zatwierdź rundę teraz</button>
+          <button id="b-undo">⟲ Cofnij ostatnią rundę</button>
+          <button id="b-finish" class="danger">■ Zakończ grę i pokaż wyniki</button>
+          <button id="b-resume">▶ Wznów grę</button>
+        </div>
+        <div class="row wrap small">
+          <label class="check"><input type="checkbox" id="c-auto-all"> Zamknij rundę automatycznie, gdy wszystkie 7 zespołów zatwierdzi</label>
+          <label class="check"><input type="checkbox" id="c-auto-time"> Zamknij rundę automatycznie, gdy skończy się czas</label>
+          <label class="inline">Czas rundy (s) <input id="i-duration" type="number" min="30" max="900" step="10"></label>
+        </div>
+        <p class="muted small">Zespół, który nie zatwierdzi zamówienia, automatycznie powtarza swoje ostatnie zamówienie (oznaczone * w historii). Panel prowadzącego musi być otwarty, żeby rundy zamykały się automatycznie.</p>
+      </div>
+
+      <!-- Status zespołów -->
+      <div class="card">
+        <h3>Zespoły <span id="p-submitted" class="badge"></span></h3>
+        <div class="scroll"><table id="p-teams" class="hist teams"></table></div>
+      </div>
+
+      <!-- Ustawienia -->
+      <div class="card">
+        <h3>Ustawienia gry</h3>
+        <form id="settings-form">
+          <label>Popyt klientów na każdy sklep (beczki na tydzień, kolejne tygodnie)
+            <textarea id="s-demand" rows="2"></textarea>
+          </label>
+          <p id="s-demand-info" class="muted small"></p>
+          <div class="row wrap">
+            <label class="inline">Opóźnienie zamówienia L<sub>info</sub> <input id="s-linfo" type="number" min="1" max="6"></label>
+            <label class="inline">Opóźnienie transportu L<sub>transport</sub> <input id="s-ltrans" type="number" min="1" max="6"></label>
+            <label class="inline">Czas produkcji Browaru L<sub>produkcja</sub> <input id="s-lprod" type="number" min="1" max="6"></label>
+          </div>
+          <label class="check"><input type="checkbox" id="s-onorder"> Pokaż graczom pole „Zamówione, a jeszcze nieotrzymane”</label>
+          <div class="btnrow">
+            <button type="submit" id="s-save" class="primary">Zapisz ustawienia</button>
+            <button type="button" id="s-default">Przywróć domyślne</button>
+          </div>
+          <p id="s-locked" class="muted small" hidden>Ustawienia można zmieniać tylko przed rozpoczęciem gry.</p>
+        </form>
+      </div>
+
+      <!-- Wyniki -->
+      <details id="results" class="card">
+        <summary><h3>Wyniki, wykresy i eksport</h3> <span class="muted small">(podgląd na żywo – nie pokazuj na projektorze w trakcie gry)</span></summary>
+        <h4>Ranking (Zysk / Koszt)</h4>
+        <div class="scroll"><table id="r-table" class="hist"></table></div>
+        <div class="row wrap">
+          <label class="inline">Wykresy:
+            <select id="r-mode">
+              <option value="tier">suma na szczebel (Sklepy / Hurtownie / Browar)</option>
+              <option value="teams">każdy zespół osobno</option>
+            </select>
+          </label>
+        </div>
+        <div class="chart"><canvas id="r-orders"></canvas></div>
+        <div class="chart"><canvas id="r-net"></canvas></div>
+        <details class="small">
+          <summary>Tabela danych wykresów</summary>
+          <div class="scroll"><table id="r-data" class="hist"></table></div>
+        </details>
+        <div class="btnrow">
+          <button id="x-rank">⬇ Ranking CSV</button>
+          <button id="x-hist">⬇ Historia rund CSV</button>
+          <button id="x-png1">⬇ Wykres 1 PNG</button>
+          <button id="x-png2">⬇ Wykres 2 PNG</button>
+        </div>
+      </details>
+
+      <p class="center small"><button id="logout" class="link">Wyloguj z panelu</button></p>
+    </section>
+  </main>
+
+  <script type="module" src="js/host.js"></script>
+</body>
+</html>
