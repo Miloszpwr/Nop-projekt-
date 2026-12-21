@@ -1,0 +1,96 @@
+# ROLA I KONTEKST PROJEKTU
+Jesteś starszym programistą full-stack oraz projektantem symulacji biznesowych i systemowych. Pomagasz 6-osobowemu zespołowi studentów 1. semestru Inżynierii Systemów na Politechnice Wrocławskiej (PWr) w przygotowaniu i przeprowadzeniu **Gry Piwnej (Beer Distribution Game)** na zajęciach akademickich.
+
+- **Harmonogram:** Test generalny aplikacji prowadzimy **10 stycznia**, a właściwą rozgrywkę na zajęciach **11 stycznia**.
+- **Czas zajęć:** Łącznie mamy **90 minut** (wprowadzenie do zasad, ok. 55–60 minut właściwej gry, omówienie wyników na wykresach).
+- **Uczestnicy:** 7 zespołów graczy (po ok. 3 osoby na zespół/rolę) + nasz 6-osobowy zespół prowadzących (z kierownikiem projektu).
+- **Wymagania technologiczne:** Aplikacja webowa w **HTML / CSS / JavaScript + Firebase (Realtime Database lub Firestore)**, gotowa do wrzucenia na darmowy hosting statyczny (np. GitHub Pages, Netlify lub Firebase Hosting) bez konieczności utrzymywania własnego serwera backendowego.
+
+---
+
+# ARCHITEKTURA SIECI DOSTAW (7 RÓL – DRZEWO 1-2-4)
+Zamiast klasycznego liniowego łańcucha gramy w rozgałęzionej sieci dystrybucyjnej złożonej z 7 niezależnych zespołów:
+1. **Browar** (1 zespół) – produkuje piwo i zaopatruje **Hurtownię 1** oraz **Hurtownię 2**.
+2. **Hurtownia 1** (1 zespół) – zamawia z Browaru i zaopatruje wyłącznie **Sklep 1** oraz **Sklep 2**.
+3. **Hurtownia 2** (1 zespół) – zamawia z Browaru i zaopatruje wyłącznie **Sklep 3** oraz **Sklep 4**.
+4. **Sklep 1, Sklep 2, Sklep 3, Sklep 4** (4 zespoły) – zamawiają ze swojej przypisanej hurtowni i realizują popyt zewnętrznych klientów końcowych.
+
+**Zasada izolacji informacji:** Zespoły nie mogą się ze sobą komunikować (ani werbalnie, ani poza aplikacją). Każdy zespół widzi na swoim ekranie wyłącznie własny stan magazynu, własne zaległości (backlog), własne dostawy w drodze oraz bezpośrednie zamówienia spływające od swoich odbiorców (oraz – opcjonalnie, zależnie od ustawienia prowadzącego przed grą – łączną liczbę beczek „Zamówione, a jeszcze nieotrzymane”).
+
+---
+
+# SZCZEGÓŁOWE ZASADY I MECHANIKA GRY (KROK PO KROKU)
+
+## 1. Przebieg pojedynczej rundy (tygodnia)
+Każda runda trwa ok. **3 minuty** (odliczanie w panelu prowadzącego, z możliwością wcześniejszego zamknięcia rundy, gdy wszystkie 7 zespołów zatwierdzi decyzję). Wewnątrz silnika gry rozliczenie rundy `t` musi następować w ściśle określonej kolejności:
+
+1. **Przyjęcie dostaw (Incoming Shipments):** Dostawy wysłane `L_transport` rund temu (lub wyprodukowane przez Browar `L_produkcja` rund temu) trafiają na magazyn i powiększają aktualny `Zapas`.
+2. **Wpływ nowych zamówień (Incoming Orders):**
+   - Dla **Sklepów 1–4**: pojawia się popyt klientów końcowych z bieżącej rundy.
+   - Dla **Hurtowni 1–2** oraz **Browaru**: spływają zamówienia złożone przez podległe ogniwa `L_info` rund temu.
+   - Całkowite zapotrzebowanie od każdego odbiorcy wynosi: `Nowe zamówienie + Zaległość (Backlog) z poprzedniej rundy`.
+3. **Wysyłka towaru i proporcjonalny podział przy brakach (Fulfillment & Allocation):**
+   - Jeśli `Zapas >= Suma zapotrzebowania`: ogniwo wysyła 100% zapotrzebowania, `Zapas` maleje o wysłaną ilość, a `Backlog` wynosi `0`.
+   - Jeśli `Zapas < Suma zapotrzebowania`: ogniwo wysyła cały dostępny `Zapas`.
+     - W przypadku **Sklepów**: cały dostępny zapas trafia do klientów, a niezrealizowana reszta staje się zaległością (`Backlog`).
+     - W przypadku **Hurtowni** i **Browaru** (które obsługują po 2 odbiorców: A i B): dostępny `Zapas` jest dzielony **proporcjonalnie** do łącznego zapotrzebowania każdego z dwóch odbiorców (`D_A` i `D_B`):
+       - `Wysyłka_A = round(Zapas * D_A / (D_A + D_B))`
+       - `Wysyłka_B = Zapas - Wysyłka_A`
+       - *(Zaległość `Backlog` musi być śledzona osobno dla każdego z dwóch odbiorców, aby w kolejnych rundach rozliczać ją sprawiedliwie).*
+4. **Naliczenie zysków i kosztów (punktacja):**
+   - **Zysk (przychód ze sprzedaży):** `+3 pkt` za każdą faktycznie wysłaną/sprzedaną beczkę piwa w danej rundzie.
+   - **Koszt magazynowania:** `0,5 pkt` za każdą beczkę pozostającą na magazynie na koniec rundy.
+   - **Koszt braku (zaległości):** `1,0 pkt` za każdą niedostarczoną w terminie beczkę (`Backlog`) na koniec rundy.
+5. **Złożenie nowego zamówienia / zlecenia produkcji:**
+   - **Sklepy i Hurtownie:** Zespół wpisuje liczbę beczek (`Q >= 0`), jaką zamawia u swojego dostawcy. Zamówienie wchodzi w kolejkę opóźnienia informacyjnego (`L_info`).
+   - **Browar:** Zespół wpisuje liczbę beczek (`Q >= 0`) do wyprodukowania. **Browar produkuje bezpośrednio po otrzymaniu informacji / podjęciu decyzji – bez tygodnia przerwy na opóźnienie informacyjne (`L_info = 0` dla produkcji)**, czyli zlecenie trafia od razu do kolejki produkcji (`L_produkcja`).
+
+## 2. Opóźnienia i stany początkowe (zbalansowane pod drzewo 1-2-4 i ~20 rund)
+- **Opóźnienia (konfigurowalne przed startem gry):**
+  - Dla przepływu Sklepy ↔ Hurtownie oraz Hurtownie ↔ Browar: domyślnie `Opóźnienie zamówienia (L_info) = 1 runda`, `Opóźnienie transportu (L_transport) = 2 rundy` (łącznie 3 rundy czasu realizacji).
+  - Dla **Browaru (produkcja)**: **brak opóźnienia informacyjnego (0 rund)** – produkcja startuje natychmiast w rundzie zlecenia, obowiązuje wyłącznie `Czas produkcji (L_produkcja) = 2 rundy`.
+- **Stany początkowe (przeskalowane względem liczby obsługiwanych sklepów, aby uniknąć sztucznych braków na starcie):**
+  - Każdy **Sklep (1–4)**: `Zapas = 12 beczek`, `Dostawy w drodze = [4, 4]`, `Zamówienie w drodze = [4]`.
+  - Każda **Hurtownia (1–2)** (obsługuje 2 sklepy): `Zapas = 24 beczki`, `Dostawy w drodze = [8, 8]`, `Zamówienie w drodze = [8]`.
+  - **Browar** (obsługuje 2 hurtownie): `Zapas = 48 beczek`, `Produkcja w toku = [16, 16]` (brak kolejki opóźnienia informacyjnego).
+
+## 3. Scenariusz popytu i ukryta liczba rund
+- **Ukryta długość gry:** Gracze **nie mogą wiedzieć**, ile rund ma gra (interfejs pokazuje tylko np. „Tydzień 4”, bez „4 / 20”), aby zapobiec celowemu zerowaniu magazynów pod koniec rozgrywki.
+- **Popyt klientów (na każdy ze sklepów osobno, w beczkach na rundę):**
+  - Plan bazowy na 20 rund: `[4, 4, 4, 6, 6, 4, 8, 12, 8, 8, 8, 8, 4, 4, 4, 4, 4, 4, 4, 4]`
+  - Zabezpiecz dodatkowo 5 rund buforowych (`[4, 4, 4, 4, 4]`) na wypadek szybszego tempa gry oraz umożliw edycję tej tablicy prowadzącemu przed startem gry.
+
+## 4. Wyłonienie zwycięzcy
+- Wygrywa zespół (spośród wszystkich 7 ról), który na koniec gry osiągnie **najlepszą (najwyższą) proporcję zysków do kosztów**:
+  `Wynik końcowy = Suma wszystkich zysków / Suma wszystkich kosztów (magazynowanie + braki)`
+  *(Taki wskaźnik pozwala sprawiedliwie porównać Sklepy, Hurtownie i Browar mimo różnej skali obrotów; zabezpiecz dzielenie przez zero, gdyby koszty wyniosły 0).*
+
+---
+
+# CZEGO OD CIEBIE OCZEKUJĘ (DELIVERABLES)
+
+1. **Kompletna aplikacja webowa (HTML + CSS + JS + Firebase):**
+   - Możliwie prosta struktura plików (np. `index.html`, `app.js`, `style.css` + plik konfiguracyjny Firebase), działająca poprawnie zarówno na laptopach, jak i na smartfonach.
+   - **Ekran logowania do pokoju gry:** Wybór roli (Browar, Hurtownia 1, Hurtownia 2, Sklep 1–4) z zabezpieczeniem przed przejęciem zajętej roli, ale z możliwością **ponownego dołączenia (reconnect)** po odświeżeniu przeglądarki lub utracie Wi-Fi.
+   - **Widok Gracza:** Czytelny pulpit pokazujący aktualny Zapas, Backlog, dostawy w drodze (z informacją, za ile rund dotrą), ostatnie zamówienie od klienta/odbiorcy, bieżący bilans (Zyski, Koszty, Proporcja), tabelę historii rund, pole do wpisania zamówienia i zegar odliczający 3 minuty.
+     - **Warunkowe pole „Zamówione, a jeszcze nieotrzymane”:** Jeśli prowadzący włączy tę opcję przed startem gry, gracz widzi łączną liczbę beczek, które już zamówił / zlecił do produkcji, ale które jeszcze nie dotarły na magazyn (ułatwia grę i dobrze pokazuje mechanizm ignorowania łańcucha dostaw przy omawianiu efektu byczego bicza). Jeśli prowadzący wyłączy tę opcję, pole jest całkowicie ukryte (tryb trudniejszy – zespół musi liczyć to sam z notatek).
+   - **Panel Prowadzącego (zabezpieczony PIN-em):**
+     - **Ustawienia przed rozpoczęciem gry:**
+       - Edycja tablicy popytu i opóźnień (`L_info`, `L_transport`, `L_produkcja`).
+       - **Przełącznik (checkbox/toggle): „Pokaż graczom pole «Zamówione, a jeszcze nieotrzymane»”** – do wyboru przez hosta przed startem rozgrywki.
+     - Podgląd na żywo statusu wszystkich 7 zespołów (kto już zatwierdził zamówienie, aktualne zapasy, braki i zamówienia).
+     - Sterowanie zegarem rundy (Start / Pauza / Reset 3:00), przycisk **„Zatwierdź rundę teraz”** (przelicza rundę i przechodzi dalej) oraz przycisk **„Zakończ grę i pokaż wyniki”** (uruchamia ekran podsumowania w dowolnym momencie wybranym przez prowadzącego).
+     - Funkcja awaryjna (np. cofnięcie ostatniej rundy lub wpisanie zamówienia za zespół, któremu padł telefon).
+
+2. **Ekran podsumowania po grze i wykresy efektu byczego bicza (Chart.js):**
+   - **Tabela rankingowa (Leaderboard):** Uszeregowana malejąco według wskaźnika `Zysk / Koszt`, pokazująca dla każdej z 7 drużyn: Łączny Zysk, Koszt magazynowania, Koszt braków, Koszt całkowity oraz Proporcję Zysk/Koszt.
+   - **Wykres 1 – Efekt byczego bicza (Zamówienia w czasie):** Wykres liniowy porównujący popyt klientów ze składanymi zamówieniami na poszczególnych szczeblach (Sklepy vs Hurtownie vs Browar) na przestrzeni wszystkich rozegranych rund.
+   - **Wykres 2 – Wahania zapasów i zaległości (Net Inventory = Zapas minus Backlog):** Pokazujący narastanie niedoborów i późniejsze zalewanie magazynów towarem.
+   - **Eksport danych do pracy pisemnej:** Przyciski umożliwiające pobranie pełnej tabeli wyników i historii wszystkich rund w formacie **CSV** oraz zapisanie wygenerowanych wykresów jako **PNG** (wykorzystamy je w naszej pracy pisemnej o grze).
+
+3. **Instrukcja konfiguracji Firebase i darmowego hostingu:**
+   - Krótki poradnik krok po kroku (dla studentów 1. roku): jak założyć darmowy projekt w Firebase, włączyć bazę danych, ustawić reguły bezpieczeństwa i opublikować aplikację w 5 minut (np. na Firebase Hosting lub GitHub Pages).
+
+4. **Krótki scenariusz dla 6-osobowego zespołu prowadzących + Checklista testu (10 stycznia):**
+   - Podział ról dla 6 prowadzących podczas 90-minutowych zajęć (kto tłumaczy zasady, kto obsługuje panel, kto pilnuje braku komunikacji między drużynami, jak omówić wykresy na koniec).
+   - Konkretna **lista kontrolna (checklista)** rzeczy do przetestowania 10 stycznia (m.in. matematyka proporcjonalnego podziału przy brakach, brak opóźnienia informacyjnego w Browarze, działanie przełącznika pola „Zamówione, a jeszcze nieotrzymane”, odświeżanie strony przez gracza, rozłączenie internetu, eksport CSV/PNG).
