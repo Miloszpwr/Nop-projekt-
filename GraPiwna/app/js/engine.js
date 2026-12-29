@@ -38,7 +38,7 @@ export const CUSTOMERS = {
 };
 
 // Maksymalne zamówienie / zlecenie produkcji w jednej rundzie (zmieniasz też w database.rules.json)
-export const MAX_ORDER = 100;
+export const MAX_ORDER = 500;
 
 // Punktacja (stała, wg zasad gry)
 export const PRICES = { revenue: 3, holding: 0.5, shortage: 1 };
